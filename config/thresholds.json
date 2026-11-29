@@ -23,6 +23,8 @@
   "waiting-label": "status:waiting-on-owner",
   "parked-labels": ["status:waiting-on-owner", "status:waiting-on-peer"],
   "ready-state": "status:ready",
+  "refine-label": "quick-log",
+  "refine-skip-labels": ["status:backlog"],
   "workable-states": [
     "status:ready",
     "status:in-progress",

@@ -5,7 +5,7 @@
 #
 #   1. bridge-check.sh (unchanged): the wake bridge must be running.
 #   2. alfred-loop-check --hook: no actionable item and no unread direct
-#      message may be left unparked.
+#      message may be left unparked, and no quick-log item left unrefined.
 #   3. reply-audit.sh (CCW-184): a time stamp at the head of the final reply must
 #      be true. It runs last, with its own limit, and gets the clock this script
 #      read before any part ran (--now), so a slow part cannot age a fresh stamp.

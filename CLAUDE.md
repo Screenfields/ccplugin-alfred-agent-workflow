@@ -20,7 +20,7 @@ ccplugin-alfred-agent-workflow/
 │   ├── alfred-wake          # Deterministic inbox wake bridge (one-shot background wait)
 │   ├── alfred-workitem      # Work-item marks + token report from the agent-run store (tracked, not gated; fails open)
 │   ├── alfred-config        # `get <name>`: read one threshold from config/thresholds.json
-│   └── alfred-loop-check    # Stop-hook loop check (actionable items + unread direct messages); fails open, always exit 0
+│   └── alfred-loop-check    # Stop-hook loop check (actionable items, the refine queue + unread direct messages); fails open, always exit 0
 ├── agreement/
 │   └── lead.md              # Lead agreement, delivered at SessionStart to leads
 ├── config/
