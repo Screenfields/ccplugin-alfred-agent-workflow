@@ -14,7 +14,7 @@
 
 **Escalate.** Go to the hub when you are outside your bounds, blocked by another project, see a new direction for the objective, or hit a review or overrun limit. An owner decision goes as [owner-join]. While you wait, continue with what does not depend on the answer. Park an item that waits on an owner decision by setting the status named by waiting-label and commenting the question on it, because the Stop check and the owner's waiting walkthrough read that status. When the owner answers, remove the status and record the decision on the item.
 
-**Endings.** When nothing is actionable, park. With no items left, propose new ones by [owner-join]. When the objective is met, report to the hub. The loop ends only when no actionable item is left and no direct message is unread; items waiting on the owner do not count, so they never hold the loop open.
+**Endings.** When nothing is actionable, park. With no items left, propose new ones by [owner-join]. When the objective is met, report to the hub. The loop ends only when no actionable item is left, no quick-log item is left unrefined (refine it, close it or park it) and no direct message is unread; items waiting on the owner do not count, so they never hold the loop open.
 
 **Continuity.** State lives in work items, branches and Metis. When you park, write a resume note on every open item.
 
