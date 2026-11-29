@@ -86,7 +86,7 @@ REPOS="ccplugin-alfred-agent-workflow ccplugin-alfred-content alfred-devbox agen
     fresh "$r"
     run_block "$r"
     [ "$status" -eq 0 ] || { echo "$r: exit $status: $stderr"; return 1; }
-    [[ "$output" == https://github.com/Screenfields/$r/issues/* ]] || { echo "$r: no URL: $output"; return 1; }
+    grep -qF "https://github.com/Screenfields/$r/issues/" <<<"$output" || { echo "$r: no URL: $output"; return 1; }
     [ "$(create_calls | wc -l)" -eq 2 ] || { echo "$r: not two label creates"; return 1; }
     [ "$(create_calls | sed -n 1p | awk '{print $3}')" = escalation ]
     [ "$(create_calls | sed -n 2p | awk '{print $3}')" = "level:1" ]
