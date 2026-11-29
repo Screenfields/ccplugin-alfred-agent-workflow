@@ -55,7 +55,7 @@ or until you have hit the attempt cap passed in your context.
 
 If you reach the attempt cap without getting to green: invoke
 `/alfred-agent:file-escalation-when-blocked` to file a level:1 escalation issue
-(label: `escalation,level:1,urgency:p3`; body schema v1 applies), then stop.
+(label: `escalation,level:1`; body schema v1 applies), then stop.
 Do NOT emit `<promise>DONE</promise>` on failure.
 
 ## Step 4 — Open PR

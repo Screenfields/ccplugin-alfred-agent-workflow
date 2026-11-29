@@ -48,7 +48,7 @@ Call `mcp__agent-messaging__get_messages(unread_only=true, as_agent="{agent_id}"
 **6. Blocked / waiting items**
 
 Collect from:
-- Issues labeled `blocked`, `waiting`, or `needs-decision`
+- Issues labeled `status:blocked`, or with one of the parked labels (read them with `alfred-config get parked-labels`)
 - Open PRs where review or CI is blocked on a specific actor
 - Agent-messaging threads whose last message is an unanswered request for a decision (messages are marked read on delivery, so look at the thread, not the unread flag)
 - Items from current session context explicitly noted as "waiting on [actor]" or "pending user direction"

@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Test double for gh (2.23 label and issue-create behaviour), for
+# tests/label-names.bats. State lives directly in $GH_STUB_DIR:
+#   <owner>__<name>.labels   the repo's labels, one per line: name<TAB>colour<TAB>description
+#   <owner>__<name>.json     the open issues [{number,title,labels:[{name}]}]
+#   body-<owner>__<name>-<n>.txt   the --body of a created issue
+#   deny-label-create-<owner>__<name>-<label>   present: `label create` of that label
+#                            exits 1 with a 403 that does not name the repo
+#   calls.log                every call, one line of arguments each
+# Answers: label create, label delete, issue create. Anything else exits 2.
+state="${GH_STUB_DIR:?GH_STUB_DIR not set}"
+echo "$*" >> "$state/calls.log"
+cmd="${1:-} ${2:-}"
+shift $(( $# > 1 ? 2 : $# ))
+name=""; repo=""; color=""; desc=""; force=0; labels=""; title=""; body=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|-R) repo="${2:-}" ;;
+    --color|-c) color="${2:-}" ;;
+    --description|-d) desc="${2:-}" ;;
+    --label|-l) labels="${2:-}" ;;
+    --title|-t) title="${2:-}" ;;
+    --body|-b) body="${2:-}" ;;
+    --force|-f) force=1; shift; continue ;;
+    *) if [ -z "$name" ]; then name="$1"; fi; shift; continue ;;
+  esac
+  shift $(( $# > 1 ? 2 : 1 ))
+done
+f="${repo//\//__}"
+lf="$state/$f.labels"
+jf="$state/$f.json"
+[ -f "$lf" ] || : > "$lf"
+[ -f "$jf" ] || echo '[]' > "$jf"
+
+rand_color() { printf '%06X' $(( (RANDOM * 32768 + RANDOM) % 16777216 )); }
+has_label() { LN="$1" awk -F'\t' '$1 == ENVIRON["LN"] { f = 1 } END { exit !f }' "$lf"; }
+cur_color() { LN="$1" awk -F'\t' '$1 == ENVIRON["LN"] { print $2 }' "$lf"; }
+
+case "$cmd" in
+  "label create")
+    if [ -f "$state/deny-label-create-$f-$name" ]; then
+      echo "HTTP 403: Resource not accessible by integration" >&2
+      exit 1
+    fi
+    if has_label "$name"; then
+      if [ "$force" -ne 1 ]; then
+        echo "label with name \"$name\" already exists; use \`--force\` to update its color and description" >&2
+        exit 1
+      fi
+      if [ -z "$color" ]; then
+        old=$(cur_color "$name" | tr 'a-f' 'A-F')
+        color=$(rand_color)
+        while [ "$color" = "$old" ]; do color=$(rand_color); done
+      fi
+      LN="$name" C="$color" D="$desc" awk -F'\t' -v OFS='\t' \
+        '$1 == ENVIRON["LN"] { $2 = ENVIRON["C"]; $3 = ENVIRON["D"] } { print }' "$lf" > "$lf.new"
+      mv "$lf.new" "$lf"
+    else
+      [ -n "$color" ] || color=$(rand_color)
+      printf '%s\t%s\t%s\n' "$name" "$color" "$desc" >> "$lf"
+    fi
+    echo "Label \"$name\" created in $repo"
+    ;;
+  "label delete")
+    has_label "$name" || { echo "label \"$name\" not found" >&2; exit 1; }
+    LN="$name" awk -F'\t' '$1 != ENVIRON["LN"]' "$lf" > "$lf.new"
+    mv "$lf.new" "$lf"
+    jq --arg n "$name" 'map(.labels |= map(select(.name != $n)))' "$jf" > "$jf.new"
+    mv "$jf.new" "$jf"
+    ;;
+  "issue create")
+    IFS=',' read -ra want <<< "$labels"
+    for l in "${want[@]}"; do
+      if [ -n "$l" ] && ! has_label "$l"; then
+        echo "could not add label: '$l' not found" >&2
+        exit 1
+      fi
+    done
+    n=$(jq 'map(.number) | max // 0 | . + 1' "$jf")
+    jq --argjson n "$n" --arg t "$title" --arg ls "$labels" \
+      '. + [{number: $n, title: $t, labels: ($ls | split(",") | map(select(. != "") | {name: .}))}]' \
+      "$jf" > "$jf.new"
+    mv "$jf.new" "$jf"
+    printf '%s' "$body" > "$state/body-$f-$n.txt"
+    echo "https://github.com/$repo/issues/$n"
+    ;;
+  *)
+    echo "gh-labels stub: unsupported command: $cmd" >&2
+    exit 2
+    ;;
+esac

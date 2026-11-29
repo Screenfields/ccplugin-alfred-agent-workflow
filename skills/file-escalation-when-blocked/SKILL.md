@@ -30,12 +30,18 @@ If the `Suggested actor` is upstream in the blocking chain, do NOT file a `level
 Create the issue in the **source repo** (same repo as the blocked issue):
 
 ```bash
+gh label create escalation --force --color B60205 --description "Escalation filed by an agent (read by project-manager)" --repo {owner}/{repo} \
+  || { echo "escalation not filed: cannot create label 'escalation' in {owner}/{repo}; stop and report" >&2; exit 1; }
+gh label create level:1 --force --color FBCA04 --description "Escalation level 1: triage by project-manager" --repo {owner}/{repo} \
+  || { echo "escalation not filed: cannot create label 'level:1' in {owner}/{repo}; stop and report" >&2; exit 1; }
 gh issue create \
   --repo {owner}/{repo} \
   --title "Escalation: {one-line description of block}" \
-  --label "escalation,level:1,urgency:p3" \
+  --label "escalation,level:1" \
   --body "$(cat /tmp/escalation-body.md)"
 ```
+
+If a label create fails, stop, do not retry with other labels, tell the user the repo and the error, do not run After filing when the block stops, and run the whole block as one Bash command.
 
 **Body format (escalation-schema: v1):**
 
