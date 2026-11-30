@@ -192,3 +192,11 @@ names_in() {
   [ "$(jq -r '.["ecr-bytes-per-token"] | type' "$ROOT/config/thresholds.json")" = number ]
   jq -e '.["ecr-bytes-per-token"] | . == floor and . >= 1 and . <= 4' "$ROOT/config/thresholds.json" >/dev/null
 }
+
+@test "RQ2: refine-label and refine-skip-labels resolve, and the older lists are untouched (CCW-287)" {
+  # Catches: a key missing from the file; status:backlog added to parked-labels or workable-states.
+  [ "$("$CFG" get refine-label)" = "quick-log" ]
+  [ "$("$CFG" get refine-skip-labels)" = '["status:backlog"]' ]
+  [ "$("$CFG" get workable-states | jq -r length)" = "5" ]
+  "$CFG" get parked-labels | jq -e 'index("status:backlog") | not'
+}

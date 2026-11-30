@@ -699,3 +699,23 @@ CCW284_RULE=('--watch' 'timeout' 'background' 'foreground' 'Bash task' '124')
     [ "$status" -ne 0 ]
   done
 }
+
+# --- CCW-287: the refine queue texts and the design record ---------------------------------
+
+@test "RQ17: README, stop.sh and CLAUDE.md carry the refine queue text" {
+  # Catches: the behaviour shipped without its home text; a key missing from the outside-setup list.
+  loop=$(sect "$README" '## Loop check at the end of every turn (Stop hook)')
+  for w in refine-label refine-skip-labels /alfred-agent:refine 'refine queue' 'Refine queue N, deferred M'; do has "$loop" "$w"; done
+  known=$(sect "$README" '### Known false blocks')
+  for w in quick-log refine-skip-labels 'owner question'; do has "$known" "$w"; done
+  reuse=$(sect "$README" '### Reusing the check from the hub and Alfred')
+  for w in refine-label refine-skip-labels '{items, refine, deferred, direct_unread, warnings}'; do has "$reuse" "$w"; done
+  has "$(cat "$ROOT/hooks/stop.sh")" 'quick-log item'
+  has "$(cat "$ROOT/CLAUDE.md")" 'refine queue'
+}
+
+@test "RQ26: the design record exists" {
+  # Catches: the design shipped with no citable record (AP-ADR0035 item 7).
+  rec=$(cat "$ROOT/docs/baseline/refine-queue.md")
+  for w in refine-label refine-skip-labels 'defer it' blocks 2026-11-29; do has "$rec" "$w"; done
+}

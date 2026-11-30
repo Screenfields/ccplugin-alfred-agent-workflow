@@ -540,6 +540,23 @@ The block reason tells the session not to restate a parked question
   `wip-limit` (counted over all repos together), only they count; below it the ready ones count
   too. An unread **direct** agent-messaging message counts as well (`alfred-wake unread --direct`);
   topic posts do not. `worker-limit` is not used: the hook cannot see a builder bound.
+- **Refine queue (CCW-287):** an open issue in the lead's repos that carries the `refine-label`
+  (`quick-log`) and no label of `workable-states`, no parked label and no label of
+  `refine-skip-labels` (`status:backlog`) is unrefined, not ready work. These items form the
+  refine queue. The queue blocks the stop like an actionable item (one block per signature per chase
+  interval, chased with the same count), is listed after the actionable items, never counts
+  against `wip-limit` and is never offered as buildable. The block says: do not build from them;
+  to take one up, run `/alfred-agent:refine` (it reaches ready only through the readiness
+  reviewer); to leave one for now, defer it with a label of `refine-skip-labels` or close it; do not
+  park a note with a waiting label unless it really waits on the owner or on another agent. At
+  `chase-max-tries` unchanged blocks the line for a queue item says `refine it, close it or defer
+  it` and never sends it to the hub. A deferred item (a `refine-skip-labels` label) is counted and
+  never blocks: the CLI lists it in `deferred` and any block carries the line
+  `Refine queue N, deferred M.` An item leaves the queue when it gains a workable, parked or
+  `refine-skip-labels` label, loses the `refine-label` or is closed; membership is read from the
+  labels of each run, and a comment alone does not remove it. The queue is off unless the
+  thresholds file names `refine-label`. If the queue filter fails, the check uses the actionable
+  set only and prints one line to stderr. Design record: `docs/baseline/refine-queue.md`.
 - **Parking:** add a label of `parked-labels` (`status:waiting-on-owner`, or `status:waiting-on-peer`
   for a wait on another agent) and comment what the item waits for. The item keeps its state label.
   The block reason names every parked label. `/alfred-agent:waiting` lists the items parked with
@@ -646,6 +663,10 @@ From `hooks/reply-audit.sh`, stderr only: `reply-audit: reply-time-tolerance-min
 
 - A change from outside the session (a teammate moves or opens an item) changes the signature, so
   the next stop can block once for work the lead did not cause.
+- An old `quick-log` item, such as the ones left in this repo, holds the loop open until it is
+  refined, closed, or deferred with a label of `refine-skip-labels` (`status:backlog`). A stale
+  note must not be parked with a waiting label: that creates an owner question that does not exist
+  and puts the item in the owner's `/alfred-agent:waiting` walkthrough.
 - An item that waits on a peer parks with `status:waiting-on-peer` and stops counting. An item that
   waits on time or on a running builder has no parked label, stays actionable and is chased every
   `chase-interval-minutes` until it is parked or escalated.
@@ -674,7 +695,9 @@ The hub and Alfred keep their own actionable sets by passing their own `workable
 outside Stop setup that sets it must keep it within its own deadline: the clamp reads that file's
 `loop-check-deadline-seconds` or `ALFRED_STOP_LOOP_SECONDS`), `parked-labels` (a list of
 strings, parked next to the `waiting-label`; without it only the `waiting-label` parks) and
-`owner-note-max-age-minutes` (read by `note-turn`)). `note-turn` must stay on `UserPromptSubmit` in
+`owner-note-max-age-minutes` (read by `note-turn`), `refine-label` (a non-empty string; the refine
+queue is off for a thresholds file without it) and `refine-skip-labels` (a list of strings; without
+it nothing is deferred; read only when `refine-label` is named)). `note-turn` must stay on `UserPromptSubmit` in
 any Stop setup that uses the check, or the stored notes are never delivered. From another Stop setup:
 
 ```bash
@@ -682,7 +705,7 @@ alfred-loop-check --level hub --config /path/config.json --thresholds /path/thre
 ```
 
 with the Stop hook JSON on stdin; it prints Stop hook JSON or nothing and always exits 0. Without
-`--hook` it prints `{items, direct_unread, warnings}`. Combine it with another Stop check the way
+`--hook` it prints `{items, refine, deferred, direct_unread, warnings}`. Combine it with another Stop check the way
 `hooks/stop.sh` does: one stdin copy per part, one JSON object out, children killed in a trap.
 
 ## Tokens per work item (`bin/alfred-workitem`)
