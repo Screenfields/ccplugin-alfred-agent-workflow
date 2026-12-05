@@ -7,6 +7,8 @@
 
 bats_require_minimum_version 1.5.0
 
+load helpers/readers-agree
+
 setup() {
   ROOT="$BATS_TEST_DIRNAME/.."
   LC="$ROOT/bin/alfred-loop-check"
@@ -2396,4 +2398,315 @@ jq_fails() {
   lc
   blocked
   reason_is "You have 1 unread direct message(s): read and handle the inbox first.${NL}$RQ_ACT_HEAD${NL}- o/a#7 \"Fix\" https://github.com/o/a/issues/7${NL}$RQ_ACT_TAIL${NL}$RQ_PARA${NL}- o/a#4 \"Note\" https://github.com/o/a/issues/4${NL}$RQ_CLOSE${NL}$RQ_LAST"
+}
+
+# --- CCW-298: per-agent overrides ------------------------------------------------
+
+# agent <id>: rewrite $PROJ's config to name the agent.
+agent() { jq --arg a "$1" '.agent_id = $a' "$PROJ/.alfred/config.json" > "$PROJ/.alfred/c.n" && mv "$PROJ/.alfred/c.n" "$PROJ/.alfred/config.json"; }
+# ovr <json>: set the overrides value in the plugin copy and in $THR.
+ovr() {
+  local f
+  for f in "$PLUG/config/thresholds.json" "$THR"; do
+    jq --argjson o "$1" '.overrides = $o' "$f" > "$f.n" && mv "$f.n" "$f"
+  done
+}
+nlines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
+# cnt <prefix> <text>: stderr lines that start with the prefix.
+cnt() { printf '%s\n' "$2" | grep -c "^$1" || true; }
+# quiet_bins: stub bridge, loop and audit parts that print nothing.
+quiet_bins() {
+  printf '#!/bin/sh\ncat >/dev/null\n' > "$BATS_TEST_TMPDIR/q.sh"; chmod +x "$BATS_TEST_TMPDIR/q.sh"
+  export ALFRED_STOP_BRIDGE_BIN="$BATS_TEST_TMPDIR/q.sh" ALFRED_STOP_AUDIT_BIN="$BATS_TEST_TMPDIR/q.sh"
+}
+# sleeper <seconds>: a loop part that sleeps, then blocks.
+sleeper() {
+  printf '#!/bin/sh\ncat >/dev/null\nsleep %s\necho {\\"decision\\":\\"block\\",\\"reason\\":\\"finished\\"}\n' "$1" > "$BATS_TEST_TMPDIR/sl.sh"
+  chmod +x "$BATS_TEST_TMPDIR/sl.sh"
+  quiet_bins
+  export ALFRED_STOP_LOOP_BIN="$BATS_TEST_TMPDIR/sl.sh"
+  unset ALFRED_STOP_LOOP_SECONDS
+}
+# stop_ms <plugin-dir>: run its stop.sh, set output, stderr and ELAPSED (ms).
+stop_ms() {
+  local a b
+  a=$(date +%s%N)
+  run --separate-stderr bash -c 'printf "%s" "$1" | "$2"' _ "$(hook_json)" "$1/hooks/stop.sh"
+  b=$(date +%s%N)
+  ELAPSED=$(( (b - a) / 1000000 ))
+}
+cut_by_deadline() { [[ "$(jq -r '.systemMessage // empty' <<< "$output")" == *"loop part timed out"* ]]; }
+
+@test "AC3: the loop check (CLI and --hook) gives (yes,yes,no) for agent-m with override 3 and (yes,no,no) for lead-x" {
+  jq --version
+  ovr '{"agent-m": {"wip-limit": 3}}'
+  agent agent-m
+  [ "$(ra_triple cli "$PLUG")" = "yes,yes,no" ]
+  [ "$(ra_triple hook "$PLUG")" = "yes,yes,no" ]
+  agent lead-x
+  [ "$(ra_triple cli "$PLUG")" = "yes,no,no" ]
+  [ "$(ra_triple hook "$PLUG")" = "yes,no,no" ]
+}
+
+@test "AC4: hooks/stop.sh honours the override with no flags passed to the loop check" {
+  ovr '{"agent-m": {"wip-limit": 3}}'
+  agent agent-m; [ "$(ra_triple stop "$PLUG")" = "yes,yes,no" ]
+  agent lead-x;  [ "$(ra_triple stop "$PLUG")" = "yes,no,no" ]
+}
+
+@test "AC2: the loop check (--config and hook cwd) uses the agent of its own config, not \$PWD" {
+  ovr '{"agent-m": {"wip-limit": 3}}'
+  agent agent-m                                   # $PWD says agent-m
+  O="$BATS_TEST_TMPDIR/other"; mkdir -p "$O/.alfred"; echo '{"agent_id":"lead-x","repos":["o/a"]}' > "$O/.alfred/config.json"
+  ra_probe 2
+  run bash -c 'cd "$1" && "$2" --config "$3"' _ "$PROJ" "$PLUG/bin/alfred-loop-check" "$O/.alfred/config.json"
+  [ "$(jq -r '[.items[].number] | index(9)' <<< "$output")" = null ]       # lead-x: limit 2, P2 does not list o/a#9
+  rm -rf "$STATEDIR"
+  run bash -c 'cd "$1" && printf "%s" "$2" | "$3" --hook' _ "$PROJ" "$(jq -cn --arg c "$O" '{session_id:"s9",stop_hook_active:false,cwd:$c}')" "$PLUG/bin/alfred-loop-check"
+  blocked
+  [[ "$(jq -r .reason <<< "$output")" != *"o/a#9"* ]]
+  # the same from $PWD alone lists it (agent-m, limit 3)
+  run bash -c 'cd "$1" && "$2"' _ "$PROJ" "$PLUG/bin/alfred-loop-check"
+  [ "$(jq -r '[.items[].number] | index(9)' <<< "$output")" != null ]
+}
+
+@test "AC2: the stop.sh deadline uses the agent of the hook cwd, not \$PWD" {
+  ovr '{"agent-m": {"loop-check-deadline-seconds": 1}}'
+  agent lead-x
+  O="$BATS_TEST_TMPDIR/other"; mkdir -p "$O/.alfred"; echo '{"agent_id":"agent-m"}' > "$O/.alfred/config.json"
+  sleeper 2
+  hj=$(jq -cn --arg c "$O" '{session_id:"s1",stop_hook_active:false,cwd:$c}')
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3"' _ "$PROJ" "$hj" "$STOPP"
+  cut_by_deadline
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3"' _ "$O" "$(hook_json)" "$STOPP"
+  not cut_by_deadline
+}
+
+@test "AC5: a deadline override below the global cuts the loop part at the override" {
+  ovr '{"agent-m": {"loop-check-deadline-seconds": 1}}'
+  sleeper 2
+  agent lead-x; stop_ms "$PLUG"; not cut_by_deadline
+  agent agent-m; stop_ms "$PLUG"; cut_by_deadline
+  echo "elapsed $ELAPSED ms"; [ "$ELAPSED" -lt 2500 ]
+}
+
+@test "AC5: a deadline override of 3.5 gives the loop part 3 seconds" {
+  ovr '{"agent-m": {"loop-check-deadline-seconds": 3.5}}'
+  sleeper 5
+  agent agent-m; stop_ms "$PLUG"
+  cut_by_deadline
+  echo "elapsed $ELAPSED ms"; [ "$ELAPSED" -gt 2500 ]; [ "$ELAPSED" -lt 4800 ]
+}
+
+@test "AC6: readers_agree passes for agent-m (3) and lead-x (2)" {
+  ovr '{"agent-m": {"wip-limit": 3}}'
+  agent agent-m; readers_agree "$PLUG" 3
+  agent lead-x; readers_agree "$PLUG" 2
+}
+
+@test "AC6: readers_agree fails on a wrong expectation" {
+  ovr '{"agent-m": {"wip-limit": 3}}'
+  agent agent-m
+  run readers_agree "$PLUG" 2
+  [ "$status" -ne 0 ]
+}
+
+@test "AC6: readers_agree fails when an observation is silent (a disabled check is not a pass)" {
+  jq '.["loop-check-enabled"] = false' "$PLUG/config/thresholds.json" > "$PLUG/config/t.n" && mv "$PLUG/config/t.n" "$PLUG/config/thresholds.json"
+  agent lead-x
+  run readers_agree "$PLUG" 2
+  [ "$status" -ne 0 ]
+}
+
+# mutate <file-in-copy> <sed-expr>: a private copy of the plugin in $MUT with the sed applied.
+mutate() {
+  MUT="$BATS_TEST_TMPDIR/mut"; rm -rf "$MUT"; cp -r "$PLUG" "$MUT"
+  sed -i "$2" "$MUT/$1"
+  run cmp -s "$PLUG/$1" "$MUT/$1"
+  [ "$status" -ne 0 ]
+  bash -n "$MUT/$1"
+}
+
+@test "AC7: a loop check that skips the resolver makes readers_agree fail" {
+  ovr '{"agent-m": {"wip-limit": 3}}'; agent agent-m
+  readers_agree "$PLUG" 3
+  mutate bin/alfred-loop-check 's/^  eff=\$(thr_effective.*$/  eff=""/'
+  run readers_agree "$MUT" 3
+  [ "$status" -ne 0 ]
+}
+
+@test "AC7: an alfred-config that skips the resolver makes readers_agree fail" {
+  ovr '{"agent-m": {"wip-limit": 3}}'; agent agent-m
+  readers_agree "$PLUG" 3
+  mutate bin/alfred-config 's/^    thr_get .*$/    (exit 99)/'
+  run readers_agree "$MUT" 3
+  [ "$status" -ne 0 ]
+}
+
+@test "AC7: a stop.sh that skips the resolver does not cut the loop part at the override" {
+  ovr '{"agent-m": {"loop-check-deadline-seconds": 1}}'; agent agent-m
+  sleeper 2
+  stop_ms "$PLUG"; cut_by_deadline
+  mutate hooks/stop.sh 's/^    deadline=\$(thr_get .*$/    deadline=""/'
+  stop_ms "$MUT"
+  not cut_by_deadline
+}
+
+@test "AC8: the loop check output for lead-x is identical with and without the overrides key" {
+  agent lead-x; ra_probe 2
+  jq 'del(.overrides)' "$THR" > "$THR.plain"
+  run bash -c 'cd "$1" && "$2" --thresholds "$3"' _ "$PROJ" "$LC" "$THR"
+  a=$output
+  run bash -c 'cd "$1" && "$2" --thresholds "$3"' _ "$PROJ" "$LC" "$THR.plain"
+  [ -n "$a" ]; [ "$a" = "$output" ]
+}
+
+@test "AC11: --thresholds PATH honours the overlay in the CLI and in --hook" {
+  ovr '{"agent-m": {"wip-limit": 3}}'; agent agent-m; ra_probe 2
+  run bash -c 'cd "$1" && "$2" --thresholds "$3"' _ "$PROJ" "$LC" "$THR"
+  [ "$(jq -r '[.items[].number] | index(9)' <<< "$output")" != null ]
+  lc; blocked
+  [[ "$(jq -r .reason <<< "$output")" == *"o/a#9"* ]]
+}
+
+@test "AC12: the plugin as shipped gives readers_agree 3 for motion and 2 for lead-x" {
+  agent motion; readers_agree "$PLUG" 3
+  agent lead-x; readers_agree "$PLUG" 2
+}
+
+# --- AC9, loop-check and stop.sh parts ------------------------------------------------
+
+# lcase <overrides-json> <loop-lines> <stop-lines> <needle>: agent-m with that overrides value.
+# Every reader passes the positive control and counts with the global value; the loop
+# check writes <loop-lines> lines naming <needle> and an empty warnings array; stop.sh
+# writes <stop-lines> lines of its own (prefix "stop:").
+lcase() {
+  ovr "$1"; agent agent-m; ra_probe 1
+  run --separate-stderr bash -c 'cd "$1" && "$2"' _ "$PROJ" "$PLUG/bin/alfred-loop-check"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c .warnings <<< "$output")" = "[]" ]
+  [ "$(cnt alfred-loop-check: "$stderr")" = "$2" ] || { echo "cli: $stderr"; return 1; }
+  [[ "$2" = 0 || "$stderr" == *"$4"* ]]
+  [[ "$stderr" != *"stop allowed"* ]]
+  rm -rf "$STATEDIR"
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3" --hook' _ "$PROJ" "$(hook_json)" "$PLUG/bin/alfred-loop-check"
+  blocked
+  [ "$(cnt alfred-loop-check: "$stderr")" = "$2" ] || { echo "hook: $stderr"; return 1; }
+  [[ "$output$stderr" != *"stop allowed"* ]]
+  rm -rf "$STATEDIR"; bridge up
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3"' _ "$PROJ" "$(hook_json)" "$STOPP"
+  blocked
+  [ "$(cnt "stop:" "$stderr")" = "$3" ] || { echo "stop: $stderr"; return 1; }
+  [[ "$output$stderr" != *"stop allowed"* ]]
+  for r in cli hook stop; do [ "$(ra_triple "$r" "$PLUG")" = "yes,no,no" ] || { echo "$r"; return 1; }; done
+}
+
+@test "AC9 loop: overrides is not an object" { lcase '"x"' 1 1 overrides; }
+@test "AC9 loop: the agent entry is not an object" { lcase '{"agent-m": 5}' 1 1 overrides; }
+@test "AC9 loop: wip-limit \"3\" (string)" { lcase '{"agent-m": {"wip-limit": "3"}}' 1 0 wip-limit; }
+@test "AC9 loop: wip-limit null" { lcase '{"agent-m": {"wip-limit": null}}' 1 0 wip-limit; }
+@test "AC9 loop: wip-limit -1" { lcase '{"agent-m": {"wip-limit": -1}}' 1 0 wip-limit; }
+@test "AC9 loop: wip-limit -0" { lcase '{"agent-m": {"wip-limit": -0}}' 1 0 wip-limit; }
+@test "AC9 loop: wip-limit 1e400" { lcase '{"agent-m": {"wip-limit": 1e400}}' 1 0 wip-limit; }
+@test "AC9 loop: wip-limit as an array" { lcase '{"agent-m": {"wip-limit": [3]}}' 1 0 wip-limit; }
+@test "AC9 loop: an override of a name that does not exist globally" { lcase '{"agent-m": {"no-such-name": 1}}' 1 0 no-such-name; }
+@test "AC9 loop: workable-states [1]" { lcase '{"agent-m": {"workable-states": [1]}}' 1 0 workable-states; }
+@test "AC9 loop: refine-label \"\"" { lcase '{"agent-m": {"refine-label": ""}}' 1 0 refine-label; }
+@test "AC9 loop: an override of overrides itself" { lcase '{"agent-m": {"overrides": {"agent-m": {"wip-limit": 3}}}}' 1 0 overrides; }
+@test "AC9 loop: loop-check-deadline-seconds above the global" { lcase '{"agent-m": {"loop-check-deadline-seconds": 11}}' 1 1 loop-check-deadline-seconds; }
+@test "AC9 loop: loop-check-timeout-seconds 0" { lcase '{"agent-m": {"loop-check-timeout-seconds": 0}}' 1 0 loop-check-timeout-seconds; }
+@test "AC9 loop: loop-check-deadline-seconds 0.5" { lcase '{"agent-m": {"loop-check-deadline-seconds": 0.5}}' 1 1 loop-check-deadline-seconds; }
+
+@test "AC9: a bad key and a valid key: one line for the bad key, the valid one applies" {
+  ovr '{"agent-m": {"chase-interval-minutes": "x", "wip-limit": 3}}'; agent agent-m; ra_probe 2
+  run --separate-stderr bash -c 'cd "$1" && "$2"' _ "$PROJ" "$PLUG/bin/alfred-loop-check"
+  [ "$(nlines "$stderr")" = 1 ]; [[ "$stderr" == *chase-interval-minutes* ]]
+  [ "$(jq -r '[.items[].number] | index(9)' <<< "$output")" != null ]
+  rm -rf "$STATEDIR"
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3" --hook' _ "$PROJ" "$(hook_json)" "$PLUG/bin/alfred-loop-check"
+  [ "$(nlines "$stderr")" = 1 ]; [[ "$stderr" == *chase-interval-minutes* ]]
+  for r in cli hook stop; do [ "$(ra_triple "$r" "$PLUG")" = "yes,yes,no" ]; done
+}
+
+@test "AC9: stop.sh with a bad deadline override: one stop: line naming the key, the global deadline applies" {
+  ovr '{"agent-m": {"loop-check-deadline-seconds": "10"}}'; agent agent-m
+  sleeper 2
+  stop_ms "$PLUG"
+  [ "$(cnt "stop:" "$stderr")" = 1 ]; [[ "$stderr" == *loop-check-deadline-seconds* ]]
+  not cut_by_deadline
+  blocked
+}
+
+@test "AC9: the same with the real loop check: one stop: line and one alfred-loop-check: line" {
+  ovr '{"agent-m": {"loop-check-deadline-seconds": "10"}}'; agent agent-m; ra_probe 1; bridge up
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3"' _ "$PROJ" "$(hook_json)" "$STOPP"
+  blocked
+  [ "$(cnt "stop:" "$stderr")" = 1 ]; [ "$(cnt alfred-loop-check: "$stderr")" = 1 ]
+}
+
+@test "AC9: lead-x is quiet in every reader next to a malformed agent entry and a bad key" {
+  ovr '{"agent-m": 5, "agent-k": {"wip-limit": "x"}}'; agent lead-x; ra_probe 1; bridge up
+  run --separate-stderr bash -c 'cd "$1" && "$2" get wip-limit' _ "$PROJ" "$PLUG/bin/alfred-config"
+  [ "$output" = 2 ]; [ -z "$stderr" ]
+  run --separate-stderr bash -c 'cd "$1" && "$2"' _ "$PROJ" "$PLUG/bin/alfred-loop-check"
+  [ -z "$stderr" ]
+  rm -rf "$STATEDIR"
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3" --hook' _ "$PROJ" "$(hook_json)" "$PLUG/bin/alfred-loop-check"
+  [ -z "$stderr" ]
+  rm -rf "$STATEDIR"
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3"' _ "$PROJ" "$(hook_json)" "$STOPP"
+  blocked; [ -z "$stderr" ]
+}
+
+@test "AC9: overrides not an object and lead-x runs: every reader writes its one line, the check still blocks with the global values" {
+  ovr '"x"'; agent lead-x; ra_probe 1; bridge up
+  run --separate-stderr bash -c 'cd "$1" && "$2" get wip-limit' _ "$PROJ" "$PLUG/bin/alfred-config"
+  [ "$output" = 2 ]; [ "$(nlines "$stderr")" = 1 ]; [[ "$stderr" == *overrides*lead-x* ]]
+  run --separate-stderr bash -c 'cd "$1" && "$2"' _ "$PROJ" "$PLUG/bin/alfred-loop-check"
+  [ "$(nlines "$stderr")" = 1 ]; [[ "$stderr" == *overrides*lead-x* ]]
+  rm -rf "$STATEDIR"
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3" --hook' _ "$PROJ" "$(hook_json)" "$PLUG/bin/alfred-loop-check"
+  blocked; [ "$(nlines "$stderr")" = 1 ]; [[ "$stderr" == *overrides*lead-x* ]]
+  rm -rf "$STATEDIR"
+  run --separate-stderr bash -c 'cd "$1" && printf "%s" "$2" | "$3"' _ "$PROJ" "$(hook_json)" "$STOPP"
+  blocked; [ "$(cnt "stop:" "$stderr")" = 1 ]; [[ "$stderr" == *"stop: "*overrides*lead-x* ]]
+  [ "$(ra_triple cli "$PLUG")" = "yes,no,no" ]
+}
+
+# --- AC15, stop.sh jq budget; AC16, the lib missing ------------------------------------
+
+@test "AC15: the stop.sh deadline read makes at most 2 jq calls more than the same run without the lib" {
+  REALJQ=$(command -v jq); SH="$BATS_TEST_TMPDIR/cshim"; CNTF="$BATS_TEST_TMPDIR/jq.count"; mkdir -p "$SH"
+  printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$CNTF" "$REALJQ" > "$SH/jq"; chmod +x "$SH/jq"
+  quiet_bins; export ALFRED_STOP_LOOP_BIN="$BATS_TEST_TMPDIR/q.sh"
+  agent motion
+  mkdir -p "$BATS_TEST_TMPDIR/nolib"; cp -r "$PLUG/." "$BATS_TEST_TMPDIR/nolib/"; rm "$BATS_TEST_TMPDIR/nolib/lib/thresholds-resolve.sh"
+  : > "$CNTF"; PATH="$SH:$PATH" run bash -c 'printf "%s" "$1" | "$2"' _ "$(hook_json)" "$STOPP"
+  with=$(wc -l < "$CNTF")
+  : > "$CNTF"; PATH="$SH:$PATH" run bash -c 'printf "%s" "$1" | "$2"' _ "$(hook_json)" "$BATS_TEST_TMPDIR/nolib/hooks/stop.sh"
+  without=$(wc -l < "$CNTF")
+  echo "jq calls: with lib $with, without $without"
+  [ "$without" -ge 1 ]
+  [ $((with - without)) -le 2 ]
+}
+
+@test "AC16: alfred-config works on the raw file when the lib is missing" {
+  rm "$PLUG/lib/thresholds-resolve.sh"; agent motion
+  run --separate-stderr bash -c 'cd "$1" && "$2" get wip-limit' _ "$PROJ" "$PLUG/bin/alfred-config"
+  [ "$status" -eq 0 ]; [ "$output" = 2 ]
+  run "$PLUG/bin/alfred-config" get overrides
+  [ "$status" -eq 2 ]
+}
+
+@test "AC16: alfred-loop-check works on the raw file and the global values when the lib is missing" {
+  rm "$PLUG/lib/thresholds-resolve.sh"; agent motion
+  [ "$(ra_triple cli "$PLUG")" = "yes,no,no" ]
+  [ "$(ra_triple hook "$PLUG")" = "yes,no,no" ]
+}
+
+@test "AC16: stop.sh works with the direct deadline read when the lib is missing" {
+  rm "$PLUG/lib/thresholds-resolve.sh"; agent motion
+  [ "$(ra_triple stop "$PLUG")" = "yes,no,no" ]
+  jq '.["loop-check-deadline-seconds"] = 1' "$PLUG/config/thresholds.json" > "$PLUG/config/t.n" && mv "$PLUG/config/t.n" "$PLUG/config/thresholds.json"
+  sleeper 2; stop_ms "$PLUG"; cut_by_deadline
 }

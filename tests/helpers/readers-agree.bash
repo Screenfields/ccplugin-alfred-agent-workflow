@@ -40,10 +40,23 @@ ra_judge() {
   if [[ "$txt" == *"o/a#9"* ]]; then echo yes; else echo no; fi
 }
 
+# ra_triple <reader> <plugin-dir>: prints the triple (P1,P2,P3) of one reader.
+# Returns 1 when a positive control fails.
+ra_triple() {
+  local n got="" v txt
+  for n in 1 2 3; do
+    ra_probe "$n"
+    txt=$(ra_observe "$1" "$2")
+    v=$(ra_judge "$n" "$txt") || return 1
+    got="${got:+$got,}$v"
+  done
+  printf '%s\n' "$got"
+}
+
 # readers_agree <plugin-dir> <expected>: four observations on the plugin copy
 # and the current $PROJ checkout. Returns 0 only when all four match.
 readers_agree() {
-  local plug=$1 want=$2 exp reader n got v txt
+  local plug=$1 want=$2 exp reader got
   case "$want" in
     2) exp="yes,no,no" ;;
     3) exp="yes,yes,no" ;;
@@ -52,13 +65,7 @@ readers_agree() {
   esac
   [ "$(cd "$PROJ" && "$plug/bin/alfred-config" get wip-limit 2>/dev/null)" = "$want" ] || return 1
   for reader in cli hook stop; do
-    got=""
-    for n in 1 2 3; do
-      ra_probe "$n"
-      txt=$(ra_observe "$reader" "$plug")
-      v=$(ra_judge "$n" "$txt") || return 1
-      got="${got:+$got,}$v"
-    done
+    got=$(ra_triple "$reader" "$plug") || return 1
     [ "$got" = "$exp" ] || return 1
   done
   return 0
