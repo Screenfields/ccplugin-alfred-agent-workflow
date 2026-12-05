@@ -39,7 +39,7 @@ def bad($b; $k; $v):
          and (($v | floor) < 1 or $v > $b[$k]) then "is below 1 or above the global value"
     else null end
   elif ($v | type) == "string" then
-    if $k == "refine-label" and ($v | length) == 0 then "is an empty string" else null end
+    if ($v | length) == 0 and ($b[$k] | length) > 0 then "is an empty string" else null end
   elif ($v | type) == "array" then
     ($b[$k] | map(type) | unique) as $t
     | if ($t | length) > 0 and any($v[]; (type as $x | $t | index($x) | not)) then "has elements of a different type than the global value" else null end

@@ -346,6 +346,12 @@ bad_case() {
 @test "AC9: loop-check-deadline-seconds above the global falls back" {
   bad_case loop-check-deadline-seconds 11;
 }
+@test "AC9: ready-state as an empty string falls back" {
+  bad_case ready-state '""'
+}
+@test "AC9: waiting-label as an empty string falls back" {
+  bad_case waiting-label '""'
+}
 @test "AC9: loop-check-timeout-seconds 0 falls back" {
   bad_case loop-check-timeout-seconds 0;
 }

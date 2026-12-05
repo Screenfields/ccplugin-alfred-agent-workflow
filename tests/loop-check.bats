@@ -2640,6 +2640,9 @@ lcase() {
 @test "AC9 loop: loop-check-deadline-seconds above the global" {
   lcase '{"agent-m": {"loop-check-deadline-seconds": 11}}' 1 1 loop-check-deadline-seconds;
 }
+@test "AC9 loop: ready-state as an empty string" {
+  lcase '{"agent-m": {"ready-state": ""}}' 1 0 ready-state
+}
 @test "AC9 loop: loop-check-timeout-seconds 0" {
   lcase '{"agent-m": {"loop-check-timeout-seconds": 0}}' 1 0 loop-check-timeout-seconds;
 }

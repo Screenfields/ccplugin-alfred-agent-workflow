@@ -544,7 +544,7 @@ The agent id matches exactly, with no prefix and no case folding.
   and replaces it, with no merge. A number must pass the same digits-only test the loop check applies after
   `floor`, so `-1`, `-0` and a number beyond double range are malformed. An array holds elements of the
   type of the global array's elements (an empty override array is allowed, and an empty global array does not
-  check the type). `refine-label` must be a non-empty string. `loop-check-deadline-seconds` and
+  check the type). A string override is malformed when it is empty and the global value of that key is a non-empty string (so `ready-state`, `waiting-label` and `refine-label` cannot be emptied). `loop-check-deadline-seconds` and
   `loop-check-timeout-seconds` need a `floor` of at least 1 and no more than the global value, so the Stop budget holds.
 - **Malformed means global.** A key that fails a rule uses the global value for that key and writes one stderr line
   per reader and never turns the check off. A bad deadline override gives one `stop:` line and one
@@ -554,7 +554,7 @@ The agent id matches exactly, with no prefix and no case folding.
   line naming the agent and `overrides`. A non-object `overrides` is file-wide, so every reader warns for every agent,
   and with no agent id the line says `agent unknown`.
 - **Not covered.** Well-formed values that turn blocking off (`workable-states: []`, `chase-max-tries: 0`,
-  `loop-check-max-blocks-per-hour: 0`, `"loop-check-enabled": false`) are valid and the hub's responsibility.
+  `loop-check-max-blocks-per-hour: 0`, `"loop-check-enabled": false`) are valid and the hub's responsibility. So is `loop-check-evidence-timeout-seconds` 0, which turns the evidence lookup off.
 - **Known splits.** A lead working in a `/tmp` clone with no `.alfred/` reads the global value in `alfred-config`
   while its Stop hook, run in the real checkout, reads the override. `note-turn` reads `owner-note-max-age-minutes`
   through `alfred-config` and so derives the agent from `$PWD`. That key is not overridden, so this is harmless.
