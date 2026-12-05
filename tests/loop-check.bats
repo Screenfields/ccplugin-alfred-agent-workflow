@@ -1083,7 +1083,7 @@ slow_mv() {
 }
 
 @test "audit: hook-mode scripts hold no set -e/-u and no non-zero exit outside the cli-only lines" {
-  for f in "$ROOT/hooks/stop.sh" "$ROOT/bin/alfred-loop-check" "$ROOT/hooks/reply-timestamp.sh" "$ROOT/lib/owner-turn.sh" "$ROOT/lib/reply-time.sh" "$ROOT/hooks/reply-audit.sh"; do
+  for f in "$ROOT/hooks/stop.sh" "$ROOT/bin/alfred-loop-check" "$ROOT/hooks/reply-timestamp.sh" "$ROOT/lib/owner-turn.sh" "$ROOT/lib/reply-time.sh" "$ROOT/lib/thresholds-resolve.sh" "$ROOT/hooks/reply-audit.sh"; do
     not grep -nE '^\s*set\s+-[a-z]*[eu]' "$f"
     bad=$(grep -nE '\bexit +[1-9]' "$f" | grep -v 'cli-only' || true)
     [ -z "$bad" ] || { echo "$f: $bad"; return 1; }

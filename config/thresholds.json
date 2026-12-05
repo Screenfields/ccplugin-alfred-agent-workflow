@@ -45,5 +45,8 @@
   "reply-time-idle-minutes": 15,
   "reply-time-tolerance-minutes": 2,
   "ecr-run-cost-cap-usd": 1,
-  "ecr-bytes-per-token": 3
+  "ecr-bytes-per-token": 3,
+  "overrides": {
+    "motion": {"wip-limit": 3}
+  }
 }

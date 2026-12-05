@@ -526,6 +526,45 @@ that setting as a value, so it is one named key next to `reviewer`, with the val
 `{"tier":"medium","effort":"medium"}` (the choice recorded in ccplugin#129). The tier and the effort map
 to the `model` and `effort` of a specialist as described under "Specialists (`agents/`)".
 
+### Per-agent overrides (`overrides`)
+
+The file may carry an optional key `overrides`, keyed by `agent_id`:
+`{"overrides": {"<agent_id>": {"<threshold-name>": <value>}}}`. It is not a threshold: `alfred-config names`
+omits it and `alfred-config get overrides` exits 2 as unknown. This release ships
+`{"motion": {"wip-limit": 3}}` and nothing else, so motion keeps 3 items in progress and every other
+agent stays at the global value. One resolver, `lib/thresholds-resolve.sh`, computes the effective value,
+and `bin/alfred-config`, `bin/alfred-loop-check` and the deadline read of `hooks/stop.sh` all call it.
+The agent id matches exactly, with no prefix and no case folding.
+
+- **Where the agent comes from.** `alfred-config` reads `agent_id` from `$PWD/.alfred/config.json`, and when that
+  file has none from the `.alfred/config.json` of the git toplevel (no read when there is no git
+  toplevel). With neither it uses the global value. `alfred-loop-check` and `hooks/stop.sh` use the agent of the
+  config the loop check already reads (`--config`, or the `cwd` of the hook JSON), not `$PWD`. The `AGENT_ID` env is not used.
+- **What is valid.** Any name in the global file may be overridden, except `overrides`. The override has the same JSON type as the global value
+  and replaces it, with no merge. A number must pass the same digits-only test the loop check applies after
+  `floor`, so `-1`, `-0` and a number beyond double range are malformed. An array holds elements of the
+  type of the global array's elements (an empty override array is allowed, and an empty global array does not
+  check the type). `refine-label` must be a non-empty string. `loop-check-deadline-seconds` and
+  `loop-check-timeout-seconds` need a `floor` of at least 1 and no more than the global value, so the Stop budget holds.
+- **Malformed means global.** A key that fails a rule uses the global value for that key and writes one stderr line
+  per reader and never turns the check off. A bad deadline override gives one `stop:` line and one
+  `alfred-loop-check:` line per Stop, which is expected. `alfred-config get <name>` complains about that name
+  and about structural faults only, while the loop check names every bad key. The lines stay out of the
+  `warnings` array. A structural fault (`overrides` not an object, or an agent entry that is not an object) gives one
+  line naming the agent and `overrides`. A non-object `overrides` is file-wide, so every reader warns for every agent,
+  and with no agent id the line says `agent unknown`.
+- **Not covered.** Well-formed values that turn blocking off (`workable-states: []`, `chase-max-tries: 0`,
+  `loop-check-max-blocks-per-hour: 0`, `"loop-check-enabled": false`) are valid and the hub's responsibility.
+- **Known splits.** A lead working in a `/tmp` clone with no `.alfred/` reads the global value in `alfred-config`
+  while its Stop hook, run in the real checkout, reads the override. `note-turn` reads `owner-note-max-age-minutes`
+  through `alfred-config` and so derives the agent from `$PWD`. That key is not overridden, so this is harmless.
+  `ALFRED_THRESHOLDS` does not affect the Stop check (`alfred-loop-check` honouring it is a later item).
+- **Pickup.** The override ships with the plugin: cold restart, or new session after plugin update. A running session keeps
+  the plugin it loaded and sees the old limit, consistently in every reader.
+- **Fail open.** A missing lib reads the raw file and the global values. The lib never exits and sets no shell option.
+
+Design record: `docs/baseline/thresholds-overrides.md`.
+
 ## Loop check at the end of every turn (Stop hook)
 
 A lead keeps working while it has actionable items or unread direct messages. At the end of a
@@ -695,7 +734,7 @@ The hub and Alfred keep their own actionable sets by passing their own `workable
 outside Stop setup that sets it must keep it within its own deadline: the clamp reads that file's
 `loop-check-deadline-seconds` or `ALFRED_STOP_LOOP_SECONDS`), `parked-labels` (a list of
 strings, parked next to the `waiting-label`; without it only the `waiting-label` parks) and
-`owner-note-max-age-minutes` (read by `note-turn`), `refine-label` (a non-empty string; the refine
+`owner-note-max-age-minutes` (read by `note-turn`), `overrides` (optional, per agent, see "Per-agent overrides"), `refine-label` (a non-empty string; the refine
 queue is off for a thresholds file without it) and `refine-skip-labels` (a list of strings; without
 it nothing is deferred; read only when `refine-label` is named)). `note-turn` must stay on `UserPromptSubmit` in
 any Stop setup that uses the check, or the stored notes are never delivered. From another Stop setup:

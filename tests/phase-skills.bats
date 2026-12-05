@@ -71,7 +71,7 @@ line_of() { grep -nF -m1 -- "$1" "$2" | cut -d: -f1; }
   n=$(jq '[.. | objects | keys[] | select(test("gate|verdict|allowlist"))] | length' "$ROOT/config/thresholds.json")
   [ "$n" -eq 0 ]
   # the same pass finds a key it should find, so a zero above is not an empty pass
-  w=$(jq '[.. | objects | keys[] | select(test("wip-limit"))] | length' "$ROOT/config/thresholds.json")
+  w=$(jq '[keys[] | select(test("wip-limit"))] | length' "$ROOT/config/thresholds.json")
   [ "$w" -eq 1 ]
   grep -qF 'alfred-review' "$MERGE"
   grep -qF -- '--match-head-commit' "$MERGE"

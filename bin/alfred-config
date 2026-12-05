@@ -13,6 +13,11 @@
 # Exit 0 on success, 2 on an unknown name, a missing/malformed file or a
 # usage error (a caller that needs a value must not carry on with a guess).
 # $ALFRED_THRESHOLDS or --file overrides the default file next to the plugin.
+#
+# A file may carry an optional `overrides` key, keyed by agent_id (CCW-298,
+# lib/thresholds-resolve.sh). The agent is the agent_id of $PWD/.alfred/config.json,
+# else of the git toplevel's; with neither, the global value is read. `overrides`
+# is not a threshold: `names` omits it and `get overrides` is an unknown name.
 set -u
 
 SELF=$(readlink -f "${BASH_SOURCE[0]}")
@@ -39,16 +44,41 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# shellcheck source=../lib/thresholds-resolve.sh
+. "$(dirname "$SELF")/../lib/thresholds-resolve.sh" 2>/dev/null || thr_get() { return 99; }
+
+# agent_id: the agent_id of $PWD/.alfred/config.json, else of the git toplevel's
+# (as bin/alfred-review does); empty when neither names one.
+agent_id() {
+  local f id="" top
+  top=$(git rev-parse --show-toplevel 2>/dev/null)
+  for f in "$PWD/.alfred/config.json" "${top:+$top/.alfred/config.json}"; do
+    [ -n "$f" ] && [ -f "$f" ] || continue
+    id=$(jq -r '.agent_id // empty | strings' "$f" 2>/dev/null)
+    [ -n "$id" ] && break
+  done
+  printf '%s' "$id"
+}
+
 command -v jq >/dev/null 2>&1 || { echo "alfred-config: requires jq" >&2; exit 2; }
 jq -e 'type == "object"' "$file" >/dev/null 2>&1 \
   || { echo "alfred-config: missing or malformed thresholds file: $file" >&2; exit 2; }
 
 case "$cmd" in
   get)
-    jq -e --arg n "$name" 'has($n)' "$file" >/dev/null 2>&1 \
-      || { echo "alfred-config: unknown threshold: $name" >&2; exit 2; }
-    jq -r --arg n "$name" '.[$n] | if type == "string" then . else tojson end' "$file"
+    # One resolver call (the file is known to be an object): it answers the
+    # presence, the validity and the value. 99 means the lib is missing, and
+    # the raw file is read as before.
+    thr_get "$file" "$(agent_id)" "$name" alfred-config
+    rc=$?
+    if [ "$rc" -eq 99 ]; then
+      [ "$name" != overrides ] && jq -e --arg n "$name" 'has($n)' "$file" >/dev/null 2>&1 \
+        || { echo "alfred-config: unknown threshold: $name" >&2; exit 2; }
+      jq -r --arg n "$name" '.[$n] | if type == "string" then . else tojson end' "$file"
+    elif [ "$rc" -ne 0 ]; then
+      echo "alfred-config: unknown threshold: $name" >&2; exit 2
+    fi
     ;;
-  names) jq -r 'keys_unsorted[]' "$file" ;;
+  names) jq -r 'keys_unsorted[] | select(. != "overrides")' "$file" ;;
   *) usage ;;
 esac
