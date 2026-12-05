@@ -103,6 +103,10 @@ CONFIG=""
 THRESHOLDS="$HERE/../config/thresholds.json"
 WAKE="${ALFRED_LOOP_WAKE_BIN:-$HERE/alfred-wake}"
 
+# shellcheck source=../lib/thresholds-resolve.sh
+# shellcheck disable=SC1091
+. "$HERE/../lib/thresholds-resolve.sh" 2>/dev/null || thr_effective() { return 1; }
+
 # is_obj <json text>: true for one JSON object (jq -e alone passes empty input).
 is_obj() { [ "$(jq -r type 2>/dev/null <<< "$1")" = object ]; }
 
@@ -195,14 +199,20 @@ prune_state() {
 
 # --- inputs ------------------------------------------------------------------
 
-# load_thresholds: sets T_* from the thresholds file; returns 1 when the file
+# load_thresholds: sets T_* from the effective thresholds (the file with the
+# agent's `overrides` applied, lib/thresholds-resolve.sh; a bad override falls
+# back to the global value with one stderr line); returns 1 when the file
 # is missing or malformed. Only the three core keys are required;
 # T_PARKED is the JSON list of parked labels: the waiting-label plus parked-labels.
 # T_RLABEL (refine-label, empty = the refine queue is off) and T_RSKIP (the JSON
 # list refine-skip-labels) are the last two fields of the line.
 load_thresholds() {
-  local line
-  line=$(jq -r '
+  local line eff
+  # Fail open: a lib that is missing, or a resolver result that is not an object,
+  # reads the raw file as before. Never an empty result.
+  eff=$(thr_effective "$THRESHOLDS" "$AGENT_ID" alfred-loop-check) || eff=""
+  [ "${eff:0:1}" = "{" ] || eff=$(cat "$THRESHOLDS" 2>/dev/null)
+  line=$(printf '%s' "$eff" | jq -r '
     select(type == "object"
       and (.["waiting-label"] | type == "string")
       and (.["workable-states"] | type == "array")
@@ -222,7 +232,7 @@ load_thresholds() {
        (.["loop-check-deadline-seconds"] | if type == "number" then floor else 10 end),
        (.["refine-skip-labels"] // [] | tojson),
        (.["refine-label"] // "")]
-    | @tsv' "$THRESHOLDS" 2>/dev/null) || return 1
+    | @tsv' 2>/dev/null) || return 1
   [ -n "$line" ] || return 1
   local ev_t dl
   IFS=$'\t' read -r T_WORKABLE T_WIP T_READY T_TIMEOUT T_CHASE T_TRIES T_MAXBLOCKS T_ENABLED T_PARKED ev_t dl T_RSKIP T_RLABEL <<< "$line"

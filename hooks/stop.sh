@@ -49,6 +49,10 @@ AUDIT="${ALFRED_STOP_AUDIT_BIN:-$ROOT/hooks/reply-audit.sh}"
 TMP=""
 CHILD=""
 REC=""
+# shellcheck source=../lib/thresholds-resolve.sh
+# shellcheck disable=SC1091
+. "$ROOT/lib/thresholds-resolve.sh" 2>/dev/null || true
+
 # shellcheck source=../lib/reply-time.sh
 # shellcheck disable=SC1091
 . "$ROOT/lib/reply-time.sh" 2>/dev/null || { reply_time_now() { return 1; }; reply_time_note_stop() { return 0; }; reply_time_audit_off() { return 0; }; }
@@ -136,7 +140,21 @@ main() {
   REC=$!
 
   local deadline
-  deadline=$(jq -r '.["loop-check-deadline-seconds"] // 10 | floor' "$ROOT/config/thresholds.json" 2>/dev/null)
+  # The deadline goes through the resolver (CCW-298), with the agent of the hook
+  # JSON cwd's .alfred/config.json, the one the loop check derives. A missing lib
+  # reads the plugin file directly as before. The value is floored here: a
+  # fraction such as 3.5 reads as 3.
+  local cwd agent=""
+  if type thr_get >/dev/null 2>&1; then
+    cwd=$(jq -r '.cwd // empty' "$TMP/in" 2>/dev/null)
+    [ -n "$cwd" ] || cwd="$PWD"
+    [ -f "$cwd/.alfred/config.json" ] && agent=$(jq -r '.agent_id // empty | strings' "$cwd/.alfred/config.json" 2>/dev/null)
+    deadline=$(thr_get "$ROOT/config/thresholds.json" "$agent" loop-check-deadline-seconds stop 2>&2)
+    case "$deadline" in ''|*[!0-9.]*|*.*.*) deadline="" ;; *) deadline=${deadline%%.*} ;; esac
+    [ -n "$deadline" ] || deadline=$(jq -r '.["loop-check-deadline-seconds"] // 10 | floor' "$ROOT/config/thresholds.json" 2>/dev/null)
+  else
+    deadline=$(jq -r '.["loop-check-deadline-seconds"] // 10 | floor' "$ROOT/config/thresholds.json" 2>/dev/null)
+  fi
   case "$deadline" in ''|*[!0-9]*) deadline=10 ;; esac
   deadline="${ALFRED_STOP_LOOP_SECONDS:-$deadline}"
 
