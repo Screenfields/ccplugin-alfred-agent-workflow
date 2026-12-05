@@ -50,6 +50,7 @@ TMP=""
 CHILD=""
 REC=""
 # shellcheck source=../lib/thresholds-resolve.sh
+# shellcheck disable=SC1091
 . "$ROOT/lib/thresholds-resolve.sh" 2>/dev/null || true
 
 # shellcheck source=../lib/reply-time.sh

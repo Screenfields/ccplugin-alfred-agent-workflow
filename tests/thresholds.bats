@@ -319,17 +319,39 @@ bad_case() {
   [[ "$stderr" != *"stop allowed"* ]]
 }
 
-@test "AC9: wip-limit \"3\" (string) falls back" { bad_case wip-limit '"3"'; }
-@test "AC9: wip-limit null falls back" { bad_case wip-limit null; }
-@test "AC9: wip-limit -1 falls back" { bad_case wip-limit -1; }
-@test "AC9: wip-limit -0 falls back" { bad_case wip-limit -0; }
-@test "AC9: wip-limit 1e400 falls back" { bad_case wip-limit 1e400; }
-@test "AC9: wip-limit as an array falls back" { bad_case wip-limit '[3]'; }
-@test "AC9: workable-states [1] (right type, bad elements) falls back" { bad_case workable-states '[1]'; }
-@test "AC9: refine-label \"\" falls back" { bad_case refine-label '""'; }
-@test "AC9: loop-check-deadline-seconds above the global falls back" { bad_case loop-check-deadline-seconds 11; }
-@test "AC9: loop-check-timeout-seconds 0 falls back" { bad_case loop-check-timeout-seconds 0; }
-@test "AC9: loop-check-deadline-seconds 0.5 falls back" { bad_case loop-check-deadline-seconds 0.5; }
+@test "AC9: wip-limit as a string falls back" {
+  bad_case wip-limit '"3"';
+}
+@test "AC9: wip-limit null falls back" {
+  bad_case wip-limit null;
+}
+@test "AC9: wip-limit -1 falls back" {
+  bad_case wip-limit -1;
+}
+@test "AC9: wip-limit -0 falls back" {
+  bad_case wip-limit -0;
+}
+@test "AC9: wip-limit 1e400 falls back" {
+  bad_case wip-limit 1e400;
+}
+@test "AC9: wip-limit as an array falls back" {
+  bad_case wip-limit '[3]';
+}
+@test "AC9: workable-states [1] (right type, bad elements) falls back" {
+  bad_case workable-states '[1]';
+}
+@test "AC9: refine-label as an empty string falls back" {
+  bad_case refine-label '""';
+}
+@test "AC9: loop-check-deadline-seconds above the global falls back" {
+  bad_case loop-check-deadline-seconds 11;
+}
+@test "AC9: loop-check-timeout-seconds 0 falls back" {
+  bad_case loop-check-timeout-seconds 0;
+}
+@test "AC9: loop-check-deadline-seconds 0.5 falls back" {
+  bad_case loop-check-deadline-seconds 0.5;
+}
 
 @test "AC9: an override of a name that does not exist globally, and of overrides itself: get wip-limit is quiet" {
   mkproj "$BATS_TEST_TMPDIR/m" agent-m

@@ -45,6 +45,7 @@ while [ $# -gt 0 ]; do
 done
 
 # shellcheck source=../lib/thresholds-resolve.sh
+# shellcheck disable=SC1091
 . "$(dirname "$SELF")/../lib/thresholds-resolve.sh" 2>/dev/null || thr_get() { return 99; }
 
 # agent_id: the agent_id of $PWD/.alfred/config.json, else of the git toplevel's
@@ -72,8 +73,9 @@ case "$cmd" in
     thr_get "$file" "$(agent_id)" "$name" alfred-config
     rc=$?
     if [ "$rc" -eq 99 ]; then
-      [ "$name" != overrides ] && jq -e --arg n "$name" 'has($n)' "$file" >/dev/null 2>&1 \
-        || { echo "alfred-config: unknown threshold: $name" >&2; exit 2; }
+      if [ "$name" = overrides ] || ! jq -e --arg n "$name" 'has($n)' "$file" >/dev/null 2>&1; then
+        echo "alfred-config: unknown threshold: $name" >&2; exit 2
+      fi
       jq -r --arg n "$name" '.[$n] | if type == "string" then . else tojson end' "$file"
     elif [ "$rc" -ne 0 ]; then
       echo "alfred-config: unknown threshold: $name" >&2; exit 2

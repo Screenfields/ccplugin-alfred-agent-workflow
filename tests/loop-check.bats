@@ -2454,7 +2454,7 @@ cut_by_deadline() { [[ "$(jq -r '.systemMessage // empty' <<< "$output")" == *"l
   agent lead-x;  [ "$(ra_triple stop "$PLUG")" = "yes,no,no" ]
 }
 
-@test "AC2: the loop check (--config and hook cwd) uses the agent of its own config, not \$PWD" {
+@test "AC2: the loop check (--config and hook cwd) uses the agent of its own config, not the cwd of the shell" {
   ovr '{"agent-m": {"wip-limit": 3}}'
   agent agent-m                                   # $PWD says agent-m
   O="$BATS_TEST_TMPDIR/other"; mkdir -p "$O/.alfred"; echo '{"agent_id":"lead-x","repos":["o/a"]}' > "$O/.alfred/config.json"
@@ -2470,7 +2470,7 @@ cut_by_deadline() { [[ "$(jq -r '.systemMessage // empty' <<< "$output")" == *"l
   [ "$(jq -r '[.items[].number] | index(9)' <<< "$output")" != null ]
 }
 
-@test "AC2: the stop.sh deadline uses the agent of the hook cwd, not \$PWD" {
+@test "AC2: the stop.sh deadline uses the agent of the hook cwd, not the cwd of the shell" {
   ovr '{"agent-m": {"loop-check-deadline-seconds": 1}}'
   agent lead-x
   O="$BATS_TEST_TMPDIR/other"; mkdir -p "$O/.alfred"; echo '{"agent_id":"agent-m"}' > "$O/.alfred/config.json"
@@ -2601,21 +2601,51 @@ lcase() {
   for r in cli hook stop; do [ "$(ra_triple "$r" "$PLUG")" = "yes,no,no" ] || { echo "$r"; return 1; }; done
 }
 
-@test "AC9 loop: overrides is not an object" { lcase '"x"' 1 1 overrides; }
-@test "AC9 loop: the agent entry is not an object" { lcase '{"agent-m": 5}' 1 1 overrides; }
-@test "AC9 loop: wip-limit \"3\" (string)" { lcase '{"agent-m": {"wip-limit": "3"}}' 1 0 wip-limit; }
-@test "AC9 loop: wip-limit null" { lcase '{"agent-m": {"wip-limit": null}}' 1 0 wip-limit; }
-@test "AC9 loop: wip-limit -1" { lcase '{"agent-m": {"wip-limit": -1}}' 1 0 wip-limit; }
-@test "AC9 loop: wip-limit -0" { lcase '{"agent-m": {"wip-limit": -0}}' 1 0 wip-limit; }
-@test "AC9 loop: wip-limit 1e400" { lcase '{"agent-m": {"wip-limit": 1e400}}' 1 0 wip-limit; }
-@test "AC9 loop: wip-limit as an array" { lcase '{"agent-m": {"wip-limit": [3]}}' 1 0 wip-limit; }
-@test "AC9 loop: an override of a name that does not exist globally" { lcase '{"agent-m": {"no-such-name": 1}}' 1 0 no-such-name; }
-@test "AC9 loop: workable-states [1]" { lcase '{"agent-m": {"workable-states": [1]}}' 1 0 workable-states; }
-@test "AC9 loop: refine-label \"\"" { lcase '{"agent-m": {"refine-label": ""}}' 1 0 refine-label; }
-@test "AC9 loop: an override of overrides itself" { lcase '{"agent-m": {"overrides": {"agent-m": {"wip-limit": 3}}}}' 1 0 overrides; }
-@test "AC9 loop: loop-check-deadline-seconds above the global" { lcase '{"agent-m": {"loop-check-deadline-seconds": 11}}' 1 1 loop-check-deadline-seconds; }
-@test "AC9 loop: loop-check-timeout-seconds 0" { lcase '{"agent-m": {"loop-check-timeout-seconds": 0}}' 1 0 loop-check-timeout-seconds; }
-@test "AC9 loop: loop-check-deadline-seconds 0.5" { lcase '{"agent-m": {"loop-check-deadline-seconds": 0.5}}' 1 1 loop-check-deadline-seconds; }
+@test "AC9 loop: overrides is not an object" {
+  lcase '"x"' 1 1 overrides;
+}
+@test "AC9 loop: the agent entry is not an object" {
+  lcase '{"agent-m": 5}' 1 1 overrides;
+}
+@test "AC9 loop: wip-limit as a string" {
+  lcase '{"agent-m": {"wip-limit": "3"}}' 1 0 wip-limit;
+}
+@test "AC9 loop: wip-limit null" {
+  lcase '{"agent-m": {"wip-limit": null}}' 1 0 wip-limit;
+}
+@test "AC9 loop: wip-limit -1" {
+  lcase '{"agent-m": {"wip-limit": -1}}' 1 0 wip-limit;
+}
+@test "AC9 loop: wip-limit -0" {
+  lcase '{"agent-m": {"wip-limit": -0}}' 1 0 wip-limit;
+}
+@test "AC9 loop: wip-limit 1e400" {
+  lcase '{"agent-m": {"wip-limit": 1e400}}' 1 0 wip-limit;
+}
+@test "AC9 loop: wip-limit as an array" {
+  lcase '{"agent-m": {"wip-limit": [3]}}' 1 0 wip-limit;
+}
+@test "AC9 loop: an override of a name that does not exist globally" {
+  lcase '{"agent-m": {"no-such-name": 1}}' 1 0 no-such-name;
+}
+@test "AC9 loop: workable-states [1]" {
+  lcase '{"agent-m": {"workable-states": [1]}}' 1 0 workable-states;
+}
+@test "AC9 loop: refine-label as an empty string" {
+  lcase '{"agent-m": {"refine-label": ""}}' 1 0 refine-label;
+}
+@test "AC9 loop: an override of overrides itself" {
+  lcase '{"agent-m": {"overrides": {"agent-m": {"wip-limit": 3}}}}' 1 0 overrides;
+}
+@test "AC9 loop: loop-check-deadline-seconds above the global" {
+  lcase '{"agent-m": {"loop-check-deadline-seconds": 11}}' 1 1 loop-check-deadline-seconds;
+}
+@test "AC9 loop: loop-check-timeout-seconds 0" {
+  lcase '{"agent-m": {"loop-check-timeout-seconds": 0}}' 1 0 loop-check-timeout-seconds;
+}
+@test "AC9 loop: loop-check-deadline-seconds 0.5" {
+  lcase '{"agent-m": {"loop-check-deadline-seconds": 0.5}}' 1 1 loop-check-deadline-seconds;
+}
 
 @test "AC9: a bad key and a valid key: one line for the bad key, the valid one applies" {
   ovr '{"agent-m": {"chase-interval-minutes": "x", "wip-limit": 3}}'; agent agent-m; ra_probe 2

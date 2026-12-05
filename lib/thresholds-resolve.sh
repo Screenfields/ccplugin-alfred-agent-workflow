@@ -27,6 +27,7 @@
 # The jq program. Input: the thresholds file. Args: $a agent id, $p prefix,
 # $n name, $m mode (eff or get). Output lines: "E:<text>" per stderr line,
 # then "X" (unusable), "U" (unknown name) or "V<value>" last.
+# shellcheck disable=SC2016  # a jq program, the $ are jq variables
 THR_PROG='
 def bad($b; $k; $v):
   if $k == "overrides" then "is not a threshold name"
