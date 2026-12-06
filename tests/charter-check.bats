@@ -416,10 +416,10 @@ gen_objective() {
 
 # --- criterion 12: shipped ---
 
-@test "the script is executable, has no set -x; the workflow watches templates/" {
+@test "the script is executable, has no set -x; the workflow has no path filter" {
   [ -x "$CHECK" ]
   [ "$(grep -cE '^[[:space:]]*set[[:space:]]+-[a-z]*x' "$CHECK")" = "0" ]
-  [ "$(grep -c "^      - 'templates/\*\*'$" "$ROOT/.github/workflows/shellcheck.yml")" = "2" ]
+  [ "$(grep -cE '^[[:space:]]*(paths|paths-ignore):' "$ROOT/.github/workflows/shellcheck.yml")" = "0" ]
 }
 
 # --- criterion 13: README ---
