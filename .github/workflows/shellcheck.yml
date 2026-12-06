@@ -6,35 +6,16 @@ name: shellcheck
 #
 # GitHub-hosted runners only: this repo is public, and public repos are blocked
 # from the org's self-hosted runner pool.
+#
+# No `paths:` or `paths-ignore:` filter, on purpose: both jobs are required
+# status checks on main (alfred-platform#1645), so they must report on every
+# PR. A filtered PR never reports and would wait forever. Do not restore a
+# filter to save CI time.
 
 on:
   pull_request:
-    paths:
-      - 'bin/**'
-      - 'hooks/**'
-      - 'lib/**'
-      - 'config/**'
-      - 'agreement/**'
-      - 'rules/**'
-      - 'themes/**'
-      - '.claude-plugin/**'
-      - 'tests/**'
-      - 'templates/**'
-      - '.github/workflows/shellcheck.yml'
   push:
     branches: [main]
-    paths:
-      - 'bin/**'
-      - 'hooks/**'
-      - 'lib/**'
-      - 'config/**'
-      - 'agreement/**'
-      - 'rules/**'
-      - 'themes/**'
-      - '.claude-plugin/**'
-      - 'tests/**'
-      - 'templates/**'
-      - '.github/workflows/shellcheck.yml'
 
 permissions:
   contents: read
