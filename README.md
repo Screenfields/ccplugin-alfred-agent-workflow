@@ -1208,3 +1208,4 @@ In multi-agent project setups, only the project's lead agent typically gets a me
 
 - [agent-messaging service source](https://github.com/Screenfields/alfred-agent-messaging) — the MCP server this plugin talks to
 - [alfred-cc-tools marketplace](https://github.com/Screenfields/alfred-cc-tools) — the marketplace this plugin is published to
+
