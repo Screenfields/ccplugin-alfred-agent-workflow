@@ -816,8 +816,11 @@ alfred-review check <owner>/<repo>#<n>
 - **`post`** sends `commit_id` (always the reviewed SHA), the event and the body, through `gh-as review`
   only. It never uses the lead token or another role. A moved head posts nothing (exit 3). The first body
   line is `Reviewed by: <agent_id> (alfred-agent:review)`. A body over 65,000 characters is cut to fit,
-  with a note, and the verdict is still posted. A timeout on the POST is not retried blindly: it lists the
-  reviews first and does not post twice.
+  with a note, and the verdict is still posted. A failed POST is not retried blindly: after a
+  timeout, a 5xx or a 429 (also with an empty body), and after a 2xx whose body has no review id, it lists
+  the reviews first and does not post twice. A failed POST shows GitHub's HTTP status and request id, read
+  with `gh api --include`, for example `posting the review failed (HTTP 500), request id <id>: <gh text>
+  (after 3 retries)`. The header block itself is never printed.
 - **`check`** reads GitHub's verdict (`reviewDecision`, `headRefOid`, `mergeStateStatus`, the PR author)
   with the active role and recounts nothing. Its output separates GitHub's verdict from the plugin's
   policy:
@@ -845,7 +848,7 @@ Both commands. Transient errors (HTTP 5xx, rate limit, timeout, connection failu
 | 3 | head moved (`post`): reviewed one SHA, the PR is at another; review again |
 | 4 | no review token file on this devbox (`post`), and only then |
 | 5 | access: 404 or 403 (`post` prints the widen ask; `check`: no read access to the PR) |
-| 6 | API failure: transient error after retries, bad JSON, unexpected value, 401, 422 |
+| 6 | API failure: transient error after retries, bad JSON, unexpected value, 401, 422 or another 4xx; a failed POST shows the HTTP status and request id |
 | 10 | not approved, or approved but BLOCKED (`check`) |
 | 11 | a change request is outstanding (`check`) |
 
@@ -908,7 +911,7 @@ One row per requirement of Gate 2 in `change-gates.md`, with the AP-1230 mechani
 |---|---|---|---|
 | 4 | "no review token on this devbox" | no `gh-review/token` file (for example a single-role devbox) | where `check` says approval is not required, continue without a post; otherwise ask the hub for a review token |
 | 5 | "the review token has no access to <repo>" (`post`), or "no read access" (`check`) | the token's repo list does not include the repo | send the widen ask (above) and wait for the ESO refresh; meanwhile use the lead's own review sub-agent |
-| 6 | API failure after 3 retries, bad JSON, 401, 422 | GitHub or network trouble, or a rejected request | wait and run again; if it persists, report the failing service and do not work around it |
+| 6 | API failure after 3 retries, bad JSON, 401, 422; `post` shows `(HTTP <code>)` and `request id <id>` | GitHub or network trouble, or a rejected request | wait and run again; if it persists, report the failing service with the status and request id, and do not work around it. If the message says to look at the PR's reviews, look before posting again: the review may have landed |
 | 10 | `review-required` | no approval at the head; the PR author is the review identity (recreate the PR with the lead role); the last pusher may be the review identity (push the final commit with the lead role); too few approvals | review at the current head and post; for the author and last-pusher cases follow `develop`, section "PRs already in flight". BLOCKED (decision `blocked`): GitHub reports the review as approved but another rule is unmet (a required check or an unresolved conversation); see `gh pr view` |
 | 11 | `changes-requested` | a reviewer's latest decisive review is CHANGES_REQUESTED | fix, push with the lead role, and ask the lead who requested the changes to re-review; if they are gone or do not respond, ask the hub, which dismisses the review with a written reason |
 
