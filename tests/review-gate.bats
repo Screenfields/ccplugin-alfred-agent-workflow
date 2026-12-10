@@ -436,6 +436,213 @@ BOT='alfred-worker-agent[bot]'
 }
 
 # =============================================================================
+# post: empty-body and unparseable replies (CCW-303)
+# =============================================================================
+
+# one POST mode per run: clear the markers and the count first
+reset_post() { rm -f "$STUB_DIR"/fail-post* "$STUB_DIR/post.count" "$STUB_DIR/post-recorded.json"; }
+
+@test "CCW-303 AC1: a review that landed behind an empty-body 500 is found, one POST" {
+  no_reviews
+  echo "empty-500-after-record 1" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 0 ]
+  [ "$output" = "posted review 9001 APPROVED at $SHA" ]
+  [ "$(count_of post.count)" -eq 1 ]
+}
+
+@test "CCW-303 AC2: an empty-body 500 that did not land is retried after a check" {
+  no_reviews
+  echo "empty-500 1" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 0 ]
+  [ "$(count_of post.count)" -eq 2 ]
+  local first second between
+  first=$(calls | grep -n -- '-X POST' | sed -n 1p | cut -d: -f1)
+  second=$(calls | grep -n -- '-X POST' | sed -n 2p | cut -d: -f1)
+  between=$(calls | grep -n 'paginate' | cut -d: -f1 | head -1)
+  [ -n "$first" ]
+  [ -n "$second" ]
+  [ -n "$between" ]
+  [ "$between" -gt "$first" ]
+  [ "$between" -lt "$second" ]
+}
+
+@test "CCW-303 AC3: the incident shows the HTTP status and the request id of the last POST" {
+  no_reviews
+  echo "empty-500" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 6 ]
+  [ "$(count_of post.count)" -eq 4 ]
+  [[ "$output" == *"HTTP 500"* ]]
+  [[ "$output" == *"request id POSTREQ-4"* ]]
+  [[ "$output" == *"(after 3 retries)"* ]]
+  [[ "$output" != *"posting the review failed: unexpected"* ]]
+}
+
+@test "CCW-303 AC4: when the check cannot run, one POST and the POST's own failure is shown" {
+  no_reviews
+  echo "empty-500" > "$STUB_DIR/fail-post"
+  echo "502" > "$STUB_DIR/fail-reviews"
+  run post approve
+  [ "$status" -eq 6 ]
+  [ "$(count_of post.count)" -eq 1 ]
+  [[ "$output" == *"look at the PR's reviews before posting again"* ]]
+  [[ "$output" == *"HTTP 500"* ]]
+  [[ "$output" == *"request id POSTREQ-1"* ]]
+  [[ "$output" == *"unexpected end of JSON input"* ]]
+  [[ "$output" != *"Stub error 502"* ]]
+}
+
+@test "CCW-303 AC5: --include is on the POST only" {
+  no_reviews
+  echo "empty-500 1" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 0 ]
+  local pr ls po
+  pr=$(calls | grep -E 'api repos/acme/widget/pulls/7$')
+  [ -n "$pr" ]
+  if grep -qE -- '--include|(^| )-i( |$)' <<<"$pr"; then false; fi
+  ls=$(calls | grep -E 'api --paginate repos/acme/widget/pulls/7/reviews\?per_page=100$')
+  [ -n "$ls" ]
+  if grep -qE -- '--include|(^| )-i( |$)' <<<"$ls"; then false; fi
+  po=$(calls | grep -F -- '-X POST')
+  [ "$(grep -c -- '--include' <<<"$po")" -eq 2 ]
+}
+
+@test "CCW-303 AC6: a success under --include reads the body, not the headers" {
+  echo '{"id":9101,"state":"APPROVED","commit_id":"'$SHA'"}' > "$STUB_DIR/post-response.json"
+  run post approve
+  [ "$status" -eq 0 ]
+  [ "$output" = "posted review 9101 APPROVED at $SHA" ]
+  [ "$(count_of post.count)" -eq 1 ]
+  if calls | grep -q 'paginate'; then false; fi
+  [[ "$output" != *"HTTP/"* ]]
+  [[ "$output" != *"X-Github"* ]]
+}
+
+@test "CCW-303 AC7: the header shape of real gh (captured fixture) gives the status and the request id" {
+  local fx="$FIX/gh-include-empty-500.txt" rid first
+  # fixture guard: first line LF-ended, the rest CRLF, ends in a CRLF blank line
+  first=$(head -n 1 "$fx")
+  [[ "$first" != *$'\r'* ]]
+  [ "$(grep -c $'\r$' "$fx")" -ge 2 ]
+  [ "$(tail -c 4 "$fx" | od -An -tx1 | tr -d ' \n')" = "0d0a0d0a" ]
+  rid=$(grep -i '^x-github-request-id:' "$fx" | cut -d: -f2- | tr -d ' \r')
+  [ -n "$rid" ]
+  no_reviews
+  echo "include-fixture $fx" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"HTTP 500"* ]]
+  [[ "$output" == *"request id $rid"* ]]
+  [[ "$output" != *$'\r'* ]]
+}
+
+@test "CCW-303 AC8: an empty-body 422 or 401 stops at once, with status and request id" {
+  local c
+  for c in 422 401; do
+    reset_post
+    echo "empty-$c" > "$STUB_DIR/fail-post"
+    run post approve
+    [ "$status" -eq 6 ]
+    [ "$(count_of post.count)" -eq 1 ]
+    [[ "$output" == *"HTTP $c"* ]]
+    [[ "$output" == *"request id POSTREQ-1"* ]]
+    [[ "$output" != *"after 3 retries"* ]]
+  done
+}
+
+@test "CCW-303 AC9: an empty-body 403 or 404 is an access failure with the widen ask, one POST" {
+  local c
+  for c in 403 404; do
+    reset_post
+    echo "empty-$c" > "$STUB_DIR/fail-post"
+    run post approve
+    [ "$status" -eq 5 ]
+    [[ "$output" == *"[review-access] lead-a -> acme/widget"* ]]
+    [ "$(count_of post.count)" -eq 1 ]
+  done
+}
+
+@test "CCW-303 AC10: an empty-body 429 is retried" {
+  no_reviews
+  echo "empty-429 1" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 0 ]
+  [ "$(count_of post.count)" -eq 2 ]
+}
+
+@test "CCW-303 AC11: a JSON-body error under --include keeps its message, status and request id" {
+  echo "422" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"HTTP 422"* ]]
+  [[ "$output" == *"request id POSTREQ-1"* ]]
+  [[ "$output" == *"Validation Failed: custom"* ]]
+  [[ "$output" != *"no detail"* ]]
+  [ "$(count_of post.count)" -eq 1 ]
+}
+
+@test "CCW-303 AC12: an unparseable 2xx whose review landed exits 0 with one POST" {
+  no_reviews
+  echo "garbage-post record" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 0 ]
+  [ "$output" = "posted review 9001 APPROVED at $SHA" ]
+  [ "$(count_of post.count)" -eq 1 ]
+}
+
+@test "CCW-303 AC13: an unparseable 2xx with nothing landed exits 6, no second POST" {
+  no_reviews
+  echo "garbage-post" > "$STUB_DIR/fail-post"
+  run post approve
+  [ "$status" -eq 6 ]
+  [ "$(count_of post.count)" -eq 1 ]
+  [[ "$output" == *"could not be confirmed"* ]]
+  [[ "$output" == *"look at the PR's reviews"* ]]
+}
+
+@test "CCW-303 AC14: no header block and no token in a failure message" {
+  local all="" c
+  no_reviews
+  echo "empty-500" > "$STUB_DIR/fail-post"
+  run post approve
+  all="$output"
+  for c in 422 401; do
+    reset_post
+    echo "empty-$c" > "$STUB_DIR/fail-post"
+    run post approve
+    all="$all $output"
+  done
+  [[ "$all" == *"request id POSTREQ-"* ]]
+  [[ "$all" != *"X-Debug"* ]]
+  [[ "$all" != *"$TOKEN"* ]]
+  [[ "$all" != *"FAKEPLANTED"* ]]
+}
+
+@test "CCW-303 AC16: the README says a failed POST shows status and request id, in three places" {
+  local b
+  b=$(awk '/^- \*\*`post`\*\*/ {f=1} /^- \*\*`check`\*\*/ {f=0} f' "$ROOT/README.md")
+  [ -n "$b" ]
+  [[ "$b" == *"request id"* ]]
+  run bash -c "sed -n '/^### Exit codes/,/^### /p' '$ROOT/README.md' | grep '^| 6 |'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"request id"* ]]
+  run bash -c "sed -n '/^### Runbook/,/^## /p' '$ROOT/README.md' | grep '^| 6 |'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"request id"* ]]
+}
+
+@test "CCW-303 AC17: the baseline record exists and declares no precedent" {
+  local f="$ROOT/docs/baseline/review-post-failures.md"
+  [ -f "$f" ]
+  [ "$(grep -c '^Precedent:' "$f")" -eq 1 ]
+  grep -qx 'Precedent: none declared' "$f"
+  grep -q 'CCW-303' "$f"
+}
+
+# =============================================================================
 # check: criteria 5, 7, 15, 18, 20, 21, 22
 # =============================================================================
 
