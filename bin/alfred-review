@@ -20,6 +20,10 @@
 #    5 access: 404 or 403 (the widen ask for post)
 #    6 API failure: transient error after retries, bad JSON, unexpected value, 401, 422
 #
+# post sends its POST with `gh api --include` and shows the HTTP status and the request id of a
+# failed POST (the header block itself is never printed). After a failed or unreadable answer it
+# lists the reviews before any new POST, so a review that landed is not posted twice.
+#
 # Environment:
 #   ALFRED_SECRETS_DIR      secrets mount (default /var/run/secrets); post needs gh-review/token
 #   ALFRED_REVIEW_LOGIN     the review identity's login (default alfred-worker-agent)
@@ -44,7 +48,7 @@ CMD=""; OWNER=""; REPO=""; NUM=""
 LOG_DECISION=""; LOG_WARNING=""
 TMPD=$(mktemp -d 2>/dev/null) || TMPD=""
 G_OUT="$TMPD/out"; G_ERR="$TMPD/err"; G_IN=""
-G_RC=0; G_CODE=""; G_CLASS=""
+G_RC=0; G_CODE=""; G_CLASS=""; G_REQID=""
 
 # shellcheck disable=SC2317,SC2329  # runs from the EXIT trap
 cleanup() { [ -n "$TMPD" ] && rm -rf "$TMPD"; }
@@ -114,15 +118,36 @@ norm_login() { local l="${1%\[bot\]}"; printf '%s' "$l"; }
 # gh_once <review|plain> <gh args...>; stdin from $G_IN (a file) when set.
 gh_once() {
   local mode="$1"; shift
-  local in="${G_IN:-/dev/null}"
+  local in="${G_IN:-/dev/null}" a inc=0
+  for a in "$@"; do [ "$a" = --include ] && inc=1; done
   if [ "$mode" = review ]; then
     timeout "$CALL_TIMEOUT" gh-as review "$@" >"$G_OUT" 2>"$G_ERR" <"$in"
   else
     timeout "$CALL_TIMEOUT" gh "$@" >"$G_OUT" 2>"$G_ERR" <"$in"
   fi
   G_RC=$?
+  G_REQID=""
   G_CODE=$(grep -oE 'HTTP [0-9]{3}' "$G_ERR" | head -1 | grep -oE '[0-9]{3}')
+  [ "$inc" -eq 0 ] || split_include
   classify
+}
+# split_include: $G_OUT holds `gh api --include` output: a status line ending in LF, header
+# lines ending in CRLF, a blank line (CRLF), then the body. G_CODE comes from the status line
+# (it wins over stderr), G_REQID from X-Github-Request-Id (any case, CR removed), and only the
+# body stays in $G_OUT. No status line (timeout, network error): nothing changes.
+# The header block is never printed.
+split_include() {
+  local first rid
+  [ -s "$G_OUT" ] || return 0
+  IFS= read -r first < "$G_OUT" || true
+  first=${first%$'\r'}
+  [[ "$first" =~ ^HTTP/[0-9.]+\ ([0-9]{3})(\ |$) ]] || return 0
+  G_CODE=${BASH_REMATCH[1]}
+  awk -v hdr="$TMPD/hdr" 'h { print; next } { sub(/\r$/, "") } NR > 1 && $0 == "" { h = 1; next } { print > hdr }' \
+    "$G_OUT" > "$TMPD/body" || return 0
+  rid=$(grep -i -m1 '^x-github-request-id:' "$TMPD/hdr" 2>/dev/null | cut -d: -f2- | tr -d ' \t\r')
+  [[ "$rid" =~ ^[A-Za-z0-9:._-]{1,128}$ ]] && G_REQID=$rid
+  mv "$TMPD/body" "$G_OUT"
 }
 # classify: G_CLASS = ok | transient | access | fatal
 classify() {
@@ -162,14 +187,15 @@ why() {
   m=$(jq -r '.message // empty' "$G_OUT" 2>/dev/null | head -c 300)
   [ -n "$m" ] || m=$(head -c 300 "$G_ERR" | tr '\n' ' ')
   if [ "$G_RC" -eq 124 ]; then m="timed out after ${CALL_TIMEOUT}s"; fi
-  printf '%s failed%s: %s' "$1" "${G_CODE:+ (HTTP $G_CODE)}" "${m:-no detail}"
+  m=${m%"${m##*[![:space:]]}"}
+  printf '%s failed%s%s: %s' "$1" "${G_CODE:+ (HTTP $G_CODE)}" "${G_REQID:+, request id $G_REQID}" "${m:-no detail}"
 }
 # gh_fail <what> <access-handler>: map the last failed call to an exit.
 gh_fail() {
   case "$G_CLASS" in
     access) "$2" "$1" ;;
     transient) die 6 "$(why "$1") (after $RETRIES retries)" ;;
-    unverified) die 6 "$1 failed and the review could not be checked: look at the PR's reviews before posting again" ;;
+    unverified) die 6 "$(why "$1"), and the review could not be checked: look at the PR's reviews before posting again" ;;
     *) die 6 "$(why "$1")" ;;
   esac
 }
@@ -201,17 +227,20 @@ post_access() { widen_ask "$(why "$1")"; }
 # verify_posted: after a transient POST failure, did the review land anyway?
 # shellcheck disable=SC2317,SC2329  # runs as PRE_RETRY, by name
 verify_posted() {
-  local keep_out="$TMPD/post-out" keep_err="$TMPD/post-err" keep_rc="$G_RC" keep_code="$G_CODE" keep_in="$G_IN" keep_class="$G_CLASS" since found
+  local keep_out="$TMPD/post-out" keep_err="$TMPD/post-err" keep_rc="$G_RC" keep_code="$G_CODE" keep_reqid="$G_REQID" keep_in="$G_IN" keep_class="$G_CLASS" since found
   cp "$G_OUT" "$keep_out"; cp "$G_ERR" "$keep_err"
   G_IN=""
   gh_once review api --paginate "repos/$OWNER/$REPO/pulls/$NUM/reviews?per_page=100"
-  if [ "$G_CLASS" != ok ] || [ ! -s "$G_OUT" ]; then return 2; fi
+  if [ "$G_CLASS" != ok ] || [ ! -s "$G_OUT" ]; then
+    cp "$keep_out" "$G_OUT"; cp "$keep_err" "$G_ERR"; G_RC=$keep_rc; G_CODE=$keep_code; G_REQID=$keep_reqid; G_IN=$keep_in; G_CLASS=$keep_class
+    return 2
+  fi
   since=$(date -u -d "@$(( $(date +%s) - 120 ))" +%Y-%m-%dT%H:%M:%SZ)
   found=$(jq -s --arg sha "$SHA" --arg st "$WANT_STATE" --arg l "$REVIEW_LOGIN" --arg since "$since" \
     'add // [] | map(select((.user.login | sub("\\[bot\\]$"; "")) == $l and .commit_id == $sha and .state == $st))
       | max_by(.id) | select(. != null and ((.submitted_at // "") >= $since) and (.submitted_at // "") != "")' "$G_OUT" 2>/dev/null)
   if [ -n "$found" ]; then printf '%s' "$found" > "$TMPD/found.json"; return 1; fi
-  cp "$keep_out" "$G_OUT"; cp "$keep_err" "$G_ERR"; G_RC=$keep_rc; G_CODE=$keep_code; G_IN=$keep_in; G_CLASS=$keep_class
+  cp "$keep_out" "$G_OUT"; cp "$keep_err" "$G_ERR"; G_RC=$keep_rc; G_CODE=$keep_code; G_REQID=$keep_reqid; G_IN=$keep_in; G_CLASS=$keep_class
   return 0
 }
 
@@ -263,14 +292,21 @@ cmd_post() {
 
   G_IN="$payload"
   PRE_RETRY=verify_posted
-  call_retry review api -X POST "repos/$OWNER/$REPO/pulls/$NUM/reviews" --input -
+  call_retry review api -X POST "repos/$OWNER/$REPO/pulls/$NUM/reviews" --include --input -
   PRE_RETRY=""; G_IN=""
-  local resp
+  local resp id state cid h
   if [ "$G_CLASS" = found ]; then resp=$(cat "$TMPD/found.json")
   elif [ "$G_CLASS" = ok ]; then resp=$(cat "$G_OUT")
   else gh_fail "posting the review" post_access; fi
-  local id state cid
   id=$(jq -r '.id // empty' <<<"$resp" 2>/dev/null) || id=""
+  if ! [[ "$id" =~ ^[0-9]+$ ]] && [ "$G_CLASS" = ok ]; then
+    # A 2xx whose body has no review id: the review may have landed. The skills read
+    # exit 6 as "try again", so check before exiting (CCW-303).
+    verify_posted; h=$?
+    [ "$h" -eq 1 ] || die 6 "the review response has no review id, and the review could not be confirmed: look at the PR's reviews before posting again"
+    resp=$(cat "$TMPD/found.json")
+    id=$(jq -r '.id // empty' <<<"$resp" 2>/dev/null) || id=""
+  fi
   state=$(jq -r '.state // empty' <<<"$resp" 2>/dev/null) || state=""
   cid=$(jq -r '.commit_id // empty' <<<"$resp" 2>/dev/null) || cid=""
   [[ "$id" =~ ^[0-9]+$ ]] || die 6 "the review response has no review id"

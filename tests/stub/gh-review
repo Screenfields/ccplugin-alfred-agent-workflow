@@ -12,6 +12,18 @@
 #   fail-<kind>   "<code> [count]": answer HTTP <code> (count times, else always);
 #                 "403-rate" is a rate limit; "timeout" sleeps; "timeout-after-record"
 #                 (post only) records the review and then sleeps
+#   Post-only modes (CCW-303), one line in fail-post:
+#     empty-<code> [count]               HTTP <code>, empty stdout body, stderr
+#                                        "unexpected end of JSON input", exit 1; nothing recorded
+#     empty-<code>-after-record [count]  the same, after recording the review (it landed)
+#     include-fixture <file>             print <file> as stdout whatever the arguments, stderr
+#                                        "unexpected end of JSON input", exit 1 (always applies)
+#     garbage-post [record]              exit 0 with a body that is not JSON; the review is
+#                                        recorded when "record" is given (always applies)
+# `-i` or `--include` in the arguments (the POST of bin/alfred-review): every POST answer except
+# timeout, timeout-after-record and include-fixture starts with a header block as real gh prints
+# it: "HTTP/2.0 <code> <reason>" (LF), the header lines (CRLF, sorted: Content-Type, X-Debug,
+# X-Github-Request-Id: POSTREQ-<post.count>), a CRLF blank line. Without it, output is as before.
 # Also writes $STUB_DIR/post-body.json (the POST request body) and counts POSTs in post.count.
 name=$(basename "$0")
 D="${STUB_DIR:?STUB_DIR not set}"
@@ -38,6 +50,24 @@ tokval=""
 
 bump() { local n=0; [ -f "$D/$1" ] && n=$(cat "$D/$1"); n=$((n + 1)); echo "$n" > "$D/$1"; echo "$n"; }
 
+inc=0
+case "$args" in *" -i "*|*" --include "*) inc=1 ;; esac
+reason_of() {
+  case "$1" in
+    200) echo OK ;; 401) echo Unauthorized ;; 403) echo Forbidden ;; 404) echo "Not Found" ;;
+    422) echo "Unprocessable Entity" ;; 429) echo "Too Many Requests" ;;
+    500) echo "Internal Server Error" ;; 502) echo "Bad Gateway" ;; *) echo Error ;;
+  esac
+}
+# hdr <code>: the header block of `gh api --include`; nothing without -i
+hdr() {
+  [ "$inc" -eq 1 ] || return 0
+  printf 'HTTP/2.0 %s %s\n' "$1" "$(reason_of "$1")"
+  printf 'Content-Type: application/json; charset=utf-8\r\n'
+  printf 'X-Debug: token %s\r\n' "${tokval:-none}"
+  printf 'X-Github-Request-Id: POSTREQ-%s\r\n\r\n' "$(cat "$D/post.count" 2>/dev/null || echo 0)"
+}
+
 if [ "$kind" = post ]; then
   cat > "$D/post-body.json"
   bump post.count >/dev/null
@@ -52,13 +82,25 @@ record_post() {
 
 if [ -f "$D/fail-$kind" ]; then
   read -r code limit < "$D/fail-$kind"
+  case "$code" in
+    include-fixture) cat "$limit"; echo "unexpected end of JSON input" >&2; exit 1 ;;
+    garbage-post)
+      [ "${limit:-}" = record ] && record_post
+      hdr 200; echo '<html><body>Bad response</body></html>'; exit 0 ;;
+  esac
   n=$(bump "fail-$kind.count")
   if [ -z "${limit:-}" ] || [ "$n" -le "$limit" ]; then
     case "$code" in
       timeout) sleep 5; exit 124 ;;
       timeout-after-record) record_post; sleep 5; exit 124 ;;
-      403-rate) echo '{"message":"API rate limit exceeded"}'; echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1 ;;
+      403-rate) hdr 403; echo '{"message":"API rate limit exceeded"}'; echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1 ;;
+      empty-[0-9][0-9][0-9]-after-record)
+        record_post; c=${code#empty-}; hdr "${c%-after-record}"
+        echo "unexpected end of JSON input" >&2; exit 1 ;;
+      empty-[0-9][0-9][0-9])
+        hdr "${code#empty-}"; echo "unexpected end of JSON input" >&2; exit 1 ;;
       *)
+        hdr "$code"
         msg="Stub error $code"; [ "$code" = 404 ] && msg="Not Found"; [ "$code" = 422 ] && msg="Validation Failed: custom"
         printf '{"message":"%s"}\n' "$msg"
         echo "gh: $msg (HTTP $code) [debug: token ${tokval:-none}]" >&2
@@ -81,5 +123,6 @@ case "$kind" in
       cat "$D/reviews-page1.json"
     fi ;;
   post)
+    hdr 200
     if [ -f "$D/post-response.json" ]; then cat "$D/post-response.json"; else record_post; cat "$D/post-recorded.json"; fi ;;
 esac
